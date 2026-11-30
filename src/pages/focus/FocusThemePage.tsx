@@ -1,6 +1,7 @@
 import axios from "axios";
-import { useCallback, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useBlocker, useNavigate, useSearchParams } from "react-router-dom";
 
 import closeIcon from "../../assets/icons/close.svg";
 import Solid from "../../components/action/Button/Solid";
@@ -9,6 +10,11 @@ import SectionHeader from "../../components/content/InformationText/SectionHeade
 import MaskGradient from "../../components/layout/MaskGradient";
 import TopNavigation from "../../components/navigation/topnavigation/TopNavigation";
 import { useStartFocus } from "../../hooks/mutations/focus/useStartFocus";
+import { useEndFocus } from "../../hooks/mutations/focus/useEndFocus";
+import { activeFocusQueryOptions } from "../../hooks/queries/focus/useActiveFocus";
+import { getBookDetailWithBookId } from "../../api/bookInfo";
+import type { ActiveFocus } from "../../types/focus/focus";
+import FocusConfirmModal from "./component/FocusConfirmModal";
 import { resetFocusSessionTimer } from "./utils/focusSessionTimer";
 import { saveFocusSession } from "./utils/focusSessionStorage";
 import {
@@ -35,7 +41,7 @@ function parseBookId(value: string | null) {
   return Number.isSafeInteger(bookId) && bookId > 0 ? bookId : null;
 }
 
-function getStartFocusErrorMessage(error: unknown) {
+function isFocusStartConflict(error: unknown) {
   if (axios.isAxiosError(error)) {
     const responseData = error.response?.data;
     const errorCode =
@@ -44,23 +50,34 @@ function getStartFocusErrorMessage(error: unknown) {
         : undefined;
 
     if (errorCode === "FOCUS-001") {
-      return "종료되지 않은 포커스가 존재합니다.";
+      return true;
     }
   }
 
-  return "포커스를 시작하지 못했어요. 다시 시도해주세요.";
+  return false;
 }
 
 export default function FocusThemePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const bookId = parseBookId(searchParams.get("bookId"));
+  const queryClient = useQueryClient();
   const {
-    mutate: startFocus,
+    mutateAsync: startFocus,
     isPending: isStartPending,
-    isError: isStartError,
-    error: startError,
   } = useStartFocus();
+  const { mutateAsync: endFocus, isPending: isEndPending } = useEndFocus();
+  const [candidate, setCandidate] = useState<ActiveFocus | null>(null);
+  const [isChecking, setIsChecking] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+  const actionLockRef = useRef(false);
+  const allowNavigationRef = useRef(false);
+  const isBusy = isChecking || isStartPending || isEndPending;
+  const blocker = useBlocker(() => !allowNavigationRef.current && (isBusy || candidate !== null));
+
+  useEffect(() => {
+    if (blocker.state === "blocked") blocker.reset();
+  }, [blocker]);
 
   // 최근 선택한 테마를 로컬(localStorage)에서 읽어와 기본 선택한다. 서버에는 저장하지 않는다.
   const [selectedThemeId, setSelectedThemeId] = useState<FocusThemeId | null>(
@@ -69,9 +86,10 @@ export default function FocusThemePage() {
   const [imageError, setImageError] = useState(false);
 
   const selectTheme = useCallback((themeId: FocusThemeId | null) => {
+    if (isBusy) return;
     setSelectedThemeId(themeId);
     setImageError(false);
-  }, []);
+  }, [isBusy]);
 
   const selectedOption = useMemo(
     () =>
@@ -79,26 +97,96 @@ export default function FocusThemePage() {
     [selectedThemeId],
   );
 
-  const handleStart = useCallback(() => {
-    if (bookId === null || isStartPending) return;
+  async function createSession(selectedBookId: number) {
+    const session = await startFocus({ bookId: selectedBookId });
+    trackEvent("focus_start", { theme: getThemeAnalyticsName(selectedThemeId) });
+    saveStoredFocusThemeId(selectedThemeId);
+    saveFocusSession(session);
+    resetFocusSessionTimer();
+    allowNavigationRef.current = true;
+    navigate("/focus/session");
+  }
 
-    startFocus(
-      { bookId },
-      {
-        onSuccess: (session) => {
-          trackEvent("focus_start", {
-            theme: getThemeAnalyticsName(selectedThemeId),
-          });
-          saveStoredFocusThemeId(selectedThemeId);
-          saveFocusSession(session);
+  async function runAction(action: () => Promise<void>, failureMessage: string) {
+    if (actionLockRef.current) return;
+    actionLockRef.current = true;
+    setIsChecking(true);
+    setActionError(undefined);
+    try {
+      await action();
+    } catch (error) {
+      if (isFocusStartConflict(error)) {
+        try {
+          const { activeFocus } = await queryClient.fetchQuery(activeFocusQueryOptions());
+          setCandidate(activeFocus);
+          if (!activeFocus) setActionError("진행 상태가 변경됐어요. 다시 시작해주세요.");
+        } catch {
+          setActionError("포커스 상태를 확인하지 못했어요. 다시 시도해주세요.");
+        }
+      } else {
+        setActionError(failureMessage);
+      }
+    } finally {
+      actionLockRef.current = false;
+      setIsChecking(false);
+    }
+  }
 
-          // 서버와 기기의 시계 차이가 타이머 시작을 지연시키지 않도록 진입 시각을 쓴다.
-          resetFocusSessionTimer();
-          navigate("/focus/session");
-        },
-      },
-    );
-  }, [bookId, isStartPending, navigate, selectedThemeId, startFocus]);
+  const handleStart = () => {
+    if (bookId === null) return;
+    void runAction(async () => {
+      const { activeFocus } = await queryClient.fetchQuery(activeFocusQueryOptions());
+      if (activeFocus) {
+        setCandidate(activeFocus);
+        return;
+      }
+      await createSession(bookId);
+    }, "포커스 상태를 확인하거나 시작하지 못했어요. 다시 시도해주세요.");
+  };
+
+  const handleConfirm = () => {
+    if (candidate === null || bookId === null) return;
+    void runAction(async () => {
+      const { activeFocus } = await queryClient.fetchQuery(activeFocusQueryOptions());
+      if (activeFocus && activeFocus.focusId !== candidate.focusId) {
+        setCandidate(activeFocus);
+        return;
+      }
+
+      if (candidate.expired) {
+        if (activeFocus && !activeFocus.expired) {
+          setCandidate(activeFocus);
+          return;
+        }
+        await createSession(bookId);
+        return;
+      }
+
+      // 안내 중 12시간을 넘긴 세션에는 정상 기록을 만드는 /end를 보내지 않는다.
+      if (activeFocus?.expired) {
+        setCandidate(activeFocus);
+        return;
+      }
+
+      const detail = activeFocus
+        ? await queryClient.fetchQuery({
+            queryKey: ["bookDetail", "bookId", candidate.bookId],
+            queryFn: () => getBookDetailWithBookId(candidate.bookId),
+          })
+        : null;
+      const result = await endFocus({
+        focusId: candidate.focusId,
+        isFinished: detail?.readingStatus === "FINISHED",
+      });
+      if (result.outcome === "COMPLETED") {
+        trackEvent("focus_end", { duration_sec: result.durationSec });
+      }
+      allowNavigationRef.current = true;
+      navigate("/focus", { replace: true, state: { focusEndOutcome: result.outcome } });
+    }, candidate.expired
+      ? "포커스를 시작하지 못했어요. 다시 시도해주세요."
+      : "포커스를 종료하지 못했어요. 다시 시도해주세요.");
+  };
 
   return (
     // AppShell의 좌우 패딩만 상쇄해 배경과 하단 트레이를 앱 전체 너비로 펼친다.
@@ -108,7 +196,7 @@ export default function FocusThemePage() {
       <div className="relative bg-navy-1 px-4">
         <TopNavigation
           left={<img src={closeIcon} alt="닫기" className="h-6 w-6" />}
-          onClickLeft={() => navigate(-1)}
+          onClickLeft={() => { if (!isBusy) navigate(-1); }}
         />
       </div>
 
@@ -173,19 +261,33 @@ export default function FocusThemePage() {
         </div>
 
         <div className="w-full rounded-t-2xl bg-gray-15 px-4 pt-4 pb-8">
-          {isStartError && (
-            <p className="mb-3 text-center text-body-14-r text-red-1">
-              {getStartFocusErrorMessage(startError)}
+          {actionError && candidate === null && (
+            <p role="alert" className="mb-3 text-center text-body-14-r text-red-1">
+              {actionError}
             </p>
           )}
           <Solid
-            text={isStartPending ? "포커스 시작 중..." : "포커스 시작하기"}
-            variant={bookId === null || isStartPending ? "disabled" : "primary"}
+            text={isBusy ? "포커스 확인 중..." : "포커스 시작하기"}
+            variant={bookId === null || isBusy ? "disabled" : "primary"}
             onClick={handleStart}
-            disabled={bookId === null || isStartPending}
+            disabled={bookId === null || isBusy}
           />
         </div>
       </div>
+      {candidate && (
+        <FocusConfirmModal
+          title={candidate.expired ? "오래 진행 중인 포커스가 있어요." : "읽고 있던 포커스가 있어요."}
+          description={candidate.expired
+            ? "이전 포커스를 기록 없이 종료하고 새로 시작할게요."
+            : `${Math.floor(candidate.elapsedSec / 3600)}시간 ${Math.floor(candidate.elapsedSec % 3600 / 60)}분째 진행 중이에요. 진행하던 화면에서 계속 읽거나 여기서 종료해주세요.`}
+          rightLabel={candidate.expired ? "새로 시작" : "여기서 종료"}
+          onConfirm={handleConfirm}
+          onCancel={() => { if (!isBusy) { setCandidate(null); setActionError(undefined); } }}
+          busy={isBusy}
+          errorMessage={actionError}
+          blockNavigation={false}
+        />
+      )}
     </div>
   );
 }

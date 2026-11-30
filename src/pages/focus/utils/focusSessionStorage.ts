@@ -1,4 +1,5 @@
 import type { FocusStartResult } from "../../../types/focus/focus";
+import { clearFocusEndState } from "./focusEndStorage";
 
 const FOCUS_SESSION_KEY = "focusSession";
 
@@ -16,6 +17,7 @@ function isFocusStartResult(value: unknown): value is FocusStartResult {
 }
 
 export function saveFocusSession(session: FocusStartResult) {
+  if (readFocusSession()?.focusId !== session.focusId) clearFocusEndState();
   sessionStorage.setItem(FOCUS_SESSION_KEY, JSON.stringify(session));
   return session;
 }
@@ -34,4 +36,5 @@ export function readFocusSession(): FocusStartResult | null {
 
 export function clearFocusSession() {
   sessionStorage.removeItem(FOCUS_SESSION_KEY);
+  clearFocusEndState();
 }

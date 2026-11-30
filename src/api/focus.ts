@@ -2,6 +2,7 @@ import { api } from "./axios";
 import { getBookTimelineAll, getBookTimelineAllDetail } from "./history";
 import type BaseApiResponse from "../types/BaseApiResponse";
 import type {
+  ActiveFocusResult,
   FocusBookStatus,
   FocusEndRequest,
   FocusEndResult,
@@ -14,6 +15,33 @@ import type {
 
 const FOCUS_BASE = "/api/v1/focuses";
 const LIBRARY_BOOKS_ENDPOINT = "/api/v1/library/books";
+
+export async function getActiveFocus(
+  signal?: AbortSignal,
+): Promise<ActiveFocusResult> {
+  const response = await api.get<BaseApiResponse<ActiveFocusResult>>(
+    `${FOCUS_BASE}/active`,
+    { signal },
+  );
+
+  const result = response.data?.result;
+  if (!response.data?.isSuccess || result == null || typeof result !== "object" || !("activeFocus" in result)) {
+    throw new Error("진행 중 포커스 응답이 올바르지 않습니다.");
+  }
+  const active = result.activeFocus;
+  if (active !== null && (
+    typeof active !== "object" ||
+    !Number.isSafeInteger(active.focusId) || active.focusId <= 0 ||
+    !Number.isSafeInteger(active.bookId) || active.bookId <= 0 ||
+    typeof active.bookTitle !== "string" || typeof active.author !== "string" ||
+    typeof active.startedAt !== "string" || typeof active.expired !== "boolean" ||
+    !Number.isFinite(active.elapsedSec) || active.elapsedSec < 0
+  )) {
+    throw new Error("진행 중 포커스 응답이 올바르지 않습니다.");
+  }
+
+  return result;
+}
 
 export async function getLastFocusPage(libraryId: number): Promise<number | null> {
   let cursor: string | null = null;
@@ -93,7 +121,11 @@ export async function postFocusStart(
 export async function postFocusEnd(
   data: FocusEndRequest,
 ): Promise<FocusEndResult> {
-  const response = await api.post<BaseApiResponse<FocusEndResult>>(
+  type LegacyFocusEndResult = Omit<
+    Extract<FocusEndResult, { outcome: "COMPLETED" | "ALREADY_ENDED" }>,
+    "outcome"
+  >;
+  const response = await api.post<BaseApiResponse<FocusEndResult | LegacyFocusEndResult>>(
     `${FOCUS_BASE}/end`,
     data,
   );
@@ -102,7 +134,9 @@ export async function postFocusEnd(
     throw new Error("응답 result가 없습니다: /api/v1/focuses/end");
   }
 
-  return response.data.result;
+  const result = response.data.result;
+  // 신규 계약 배포 전 정상 종료 응답도 기존 동작을 유지한다.
+  return "outcome" in result ? result : { ...result, outcome: "COMPLETED" };
 }
 
 export async function deleteFocusRecord(focusId: number): Promise<void> {
