@@ -2,6 +2,7 @@ import { api } from "./axios";
 import { getBookTimelineAll, getBookTimelineAllDetail } from "./history";
 import type BaseApiResponse from "../types/BaseApiResponse";
 import type {
+  ActiveFocusResult,
   FocusBookStatus,
   FocusEndRequest,
   FocusEndResult,
@@ -14,6 +15,21 @@ import type {
 
 const FOCUS_BASE = "/api/v1/focuses";
 const LIBRARY_BOOKS_ENDPOINT = "/api/v1/library/books";
+
+export async function getActiveFocus(
+  signal?: AbortSignal,
+): Promise<ActiveFocusResult> {
+  const response = await api.get<BaseApiResponse<ActiveFocusResult>>(
+    `${FOCUS_BASE}/active`,
+    { signal },
+  );
+
+  if (response.data?.result == null) {
+    throw new Error("응답 result가 없습니다: /api/v1/focuses/active");
+  }
+
+  return response.data.result;
+}
 
 export async function getLastFocusPage(libraryId: number): Promise<number | null> {
   let cursor: string | null = null;

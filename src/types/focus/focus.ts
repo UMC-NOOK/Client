@@ -53,6 +53,16 @@ export type FocusStartResult = {
   startedAt: string;
 };
 
+export type ActiveFocus = FocusStartResult & {
+  elapsedSec: number;
+  // 12시간 경과 여부이며, 종료 여부를 의미하지 않는다.
+  expired: boolean;
+};
+
+export type ActiveFocusResult = {
+  activeFocus: ActiveFocus | null;
+};
+
 export type FocusEndRequest = {
   focusId: number;
   page?: number;
@@ -60,14 +70,27 @@ export type FocusEndRequest = {
   durationSec?: number;
 };
 
-export type FocusEndResult = {
+type FocusEndResultBase = {
   focusId: number;
   bookId: number;
   startedAt: string;
-  endedAt: string;
-  durationSec: number;
-  durationText: string;
   page: number | null;
   totalFocusSec: number;
   readingStatus: FocusBookStatus;
 };
+
+export type FocusEndResult = FocusEndResultBase &
+  (
+    | {
+        outcome: "COMPLETED" | "ALREADY_ENDED";
+        endedAt: string;
+        durationSec: number;
+        durationText: string;
+      }
+    | {
+        outcome: "ABANDONED";
+        endedAt: null;
+        durationSec: null;
+        durationText: null;
+      }
+  );
