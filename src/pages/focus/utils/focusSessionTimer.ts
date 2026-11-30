@@ -78,6 +78,17 @@ export function getFocusElapsedSeconds(
   return Math.max(0, Math.floor(elapsedMs / 1000));
 }
 
+export function alignFocusTimerToServer(
+  state: FocusSessionTimerState,
+  elapsedSec: number,
+  receivedAtMs: number,
+): FocusSessionTimerState {
+  if (!Number.isFinite(elapsedSec) || elapsedSec < 0) return state;
+
+  // 서버 경과 시간에는 시트 시간이 포함되므로, 이 탭의 일시정지 내역은 그대로 유지한다.
+  return { ...state, startedAtMs: receivedAtMs - elapsedSec * 1000 };
+}
+
 export function clearFocusSessionTimer() {
   sessionStorage.removeItem(FOCUS_SESSION_TIMER_KEY);
 }
