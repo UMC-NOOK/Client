@@ -22,11 +22,11 @@ export function useEndFocus() {
       }
       // 종료 전 시작한 조회가 뒤늦게 도착해 활성 상태를 되살리지 않도록 취소한다.
       await queryClient.cancelQueries({ queryKey: ACTIVE_FOCUS_QUERY_KEY });
-      queryClient.setQueryData<ActiveFocusResult>(
-        ACTIVE_FOCUS_QUERY_KEY,
+      queryClient.setQueriesData<ActiveFocusResult>(
+        { queryKey: ACTIVE_FOCUS_QUERY_KEY },
         (current) =>
           current?.activeFocus?.focusId === focusId
-            ? { activeFocus: null }
+            ? { runtimeVersion: 1, activeFocus: null }
             : current,
       );
 

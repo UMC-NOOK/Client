@@ -10,13 +10,9 @@ import SectionHeader from "../../components/content/InformationText/SectionHeade
 import MaskGradient from "../../components/layout/MaskGradient";
 import TopNavigation from "../../components/navigation/topnavigation/TopNavigation";
 import { useStartFocus } from "../../hooks/mutations/focus/useStartFocus";
-import { useEndFocus } from "../../hooks/mutations/focus/useEndFocus";
 import { activeFocusQueryOptions } from "../../hooks/queries/focus/useActiveFocus";
-import { getBookDetailWithBookId } from "../../api/bookInfo";
 import type { ActiveFocus } from "../../types/focus/focus";
-import FocusConfirmModal from "./component/FocusConfirmModal";
-import { resetFocusSessionTimer } from "./utils/focusSessionTimer";
-import { saveFocusSession } from "./utils/focusSessionStorage";
+import FocusRecoveryModal from "./component/FocusRecoveryModal";
 import {
   findFocusTheme,
   FOCUS_THEMES,
@@ -66,13 +62,12 @@ export default function FocusThemePage() {
     mutateAsync: startFocus,
     isPending: isStartPending,
   } = useStartFocus();
-  const { mutateAsync: endFocus, isPending: isEndPending } = useEndFocus();
   const [candidate, setCandidate] = useState<ActiveFocus | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const actionLockRef = useRef(false);
   const allowNavigationRef = useRef(false);
-  const isBusy = isChecking || isStartPending || isEndPending;
+  const isBusy = isChecking || isStartPending;
   const blocker = useBlocker(() => !allowNavigationRef.current && (isBusy || candidate !== null));
 
   useEffect(() => {
@@ -98,11 +93,10 @@ export default function FocusThemePage() {
   );
 
   async function createSession(selectedBookId: number) {
-    const session = await startFocus({ bookId: selectedBookId });
-    trackEvent("focus_start", { theme: getThemeAnalyticsName(selectedThemeId) });
+    // mutation 성공 시 전역 guard가 진행 화면을 복원하므로 테마를 먼저 저장한다.
     saveStoredFocusThemeId(selectedThemeId);
-    saveFocusSession(session);
-    resetFocusSessionTimer();
+    await startFocus({ bookId: selectedBookId });
+    trackEvent("focus_start", { theme: getThemeAnalyticsName(selectedThemeId) });
     allowNavigationRef.current = true;
     navigate("/focus/session");
   }
@@ -142,50 +136,6 @@ export default function FocusThemePage() {
       }
       await createSession(bookId);
     }, "포커스 상태를 확인하거나 시작하지 못했어요. 다시 시도해주세요.");
-  };
-
-  const handleConfirm = () => {
-    if (candidate === null || bookId === null) return;
-    void runAction(async () => {
-      const { activeFocus } = await queryClient.fetchQuery(activeFocusQueryOptions());
-      if (activeFocus && activeFocus.focusId !== candidate.focusId) {
-        setCandidate(activeFocus);
-        return;
-      }
-
-      if (candidate.expired) {
-        if (activeFocus && !activeFocus.expired) {
-          setCandidate(activeFocus);
-          return;
-        }
-        await createSession(bookId);
-        return;
-      }
-
-      // 안내 중 12시간을 넘긴 세션에는 정상 기록을 만드는 /end를 보내지 않는다.
-      if (activeFocus?.expired) {
-        setCandidate(activeFocus);
-        return;
-      }
-
-      const detail = activeFocus
-        ? await queryClient.fetchQuery({
-            queryKey: ["bookDetail", "bookId", candidate.bookId],
-            queryFn: () => getBookDetailWithBookId(candidate.bookId),
-          })
-        : null;
-      const result = await endFocus({
-        focusId: candidate.focusId,
-        isFinished: detail?.readingStatus === "FINISHED",
-      });
-      if (result.outcome === "COMPLETED") {
-        trackEvent("focus_end", { duration_sec: result.durationSec });
-      }
-      allowNavigationRef.current = true;
-      navigate("/focus", { replace: true, state: { focusEndOutcome: result.outcome } });
-    }, candidate.expired
-      ? "포커스를 시작하지 못했어요. 다시 시도해주세요."
-      : "포커스를 종료하지 못했어요. 다시 시도해주세요.");
   };
 
   return (
@@ -275,16 +225,11 @@ export default function FocusThemePage() {
         </div>
       </div>
       {candidate && (
-        <FocusConfirmModal
-          title={candidate.expired ? "오래 진행 중인 포커스가 있어요." : "읽고 있던 포커스가 있어요."}
-          description={candidate.expired
-            ? "이전 포커스를 기록 없이 종료하고 새로 시작할게요."
-            : `${Math.floor(candidate.elapsedSec / 3600)}시간 ${Math.floor(candidate.elapsedSec % 3600 / 60)}분째 진행 중이에요. 진행하던 화면에서 계속 읽거나 여기서 종료해주세요.`}
-          rightLabel={candidate.expired ? "새로 시작" : "여기서 종료"}
-          onConfirm={handleConfirm}
-          onCancel={() => { if (!isBusy) { setCandidate(null); setActionError(undefined); } }}
-          busy={isBusy}
-          errorMessage={actionError}
+        <FocusRecoveryModal
+          focus={candidate}
+          onChange={setCandidate}
+          onStartNew={bookId === null ? undefined : () => createSession(bookId)}
+          onBeforeNavigate={() => { allowNavigationRef.current = true; }}
           blockNavigation={false}
         />
       )}

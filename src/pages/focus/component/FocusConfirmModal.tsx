@@ -9,9 +9,11 @@ type Props = {
   rightLabel: string;
   onConfirm: () => void;
   onCancel?: () => void;
+  leftLabel?: string;
   busy?: boolean;
   errorMessage?: string;
   blockNavigation?: boolean;
+  allowNavigation?: RefObject<boolean>;
 };
 
 function NavigationBlocker({ allowNavigation }: { allowNavigation: RefObject<boolean> }) {
@@ -28,37 +30,50 @@ export default function FocusConfirmModal({
   rightLabel,
   onConfirm,
   onCancel,
+  leftLabel = "취소",
   busy = false,
   errorMessage,
   blockNavigation = true,
+  allowNavigation,
 }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const allowNavigationRef = useRef(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
+    const preventCancel = (event: Event) => event.preventDefault();
+    dialog?.addEventListener("cancel", preventCancel);
     dialog?.showModal();
-    return () => dialog?.close();
+    return () => {
+      dialog?.removeEventListener("cancel", preventCancel);
+      dialog?.close();
+    };
   }, []);
 
   return (
     <dialog
       ref={dialogRef}
       onCancel={(event) => event.preventDefault()}
+      onKeyDownCapture={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
       className="m-0 h-dvh max-h-none w-screen max-w-none border-0 bg-transparent p-0 backdrop:bg-transparent"
     >
-      {blockNavigation && <NavigationBlocker allowNavigation={allowNavigationRef} />}
+      {blockNavigation && <NavigationBlocker allowNavigation={allowNavigation ?? allowNavigationRef} />}
       <PopupConfirmModal
         open
         stackedActions
         className="mx-auto max-w-(--app-shell-width) lg:max-w-(--preview-shell-width)"
         title={title}
         description={description}
-        leftLabel={onCancel ? "취소" : undefined}
+        leftLabel={onCancel ? leftLabel : undefined}
         rightLabel={busy ? "처리 중..." : rightLabel}
         onLeftClick={onCancel}
         onRightClick={() => {
-          allowNavigationRef.current = true;
+          if (!allowNavigation) allowNavigationRef.current = true;
           onConfirm();
         }}
         leftDisabled={busy}

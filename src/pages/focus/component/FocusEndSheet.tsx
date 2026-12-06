@@ -11,6 +11,7 @@ type FocusEndSheetProps = {
   isFinished: boolean;
   isSubmitting: boolean;
   isEndCompleted: boolean;
+  isSyncUnavailable?: boolean;
   submitError?: string;
   onPageInputChange: (value: string) => void;
   onFinishedChange: (checked: boolean) => void;
@@ -25,6 +26,7 @@ export default function FocusEndSheet({
   isFinished,
   isSubmitting,
   isEndCompleted,
+  isSyncUnavailable = false,
   submitError,
   onPageInputChange,
   onFinishedChange,
@@ -51,7 +53,7 @@ export default function FocusEndSheet({
         onLeftClick: onClose,
         onRightClick: onSubmit,
         leftDisabled: isSubmitting || isEndCompleted,
-        rightDisabled: isSubmitting,
+        rightDisabled: isSubmitting || isSyncUnavailable,
       }}
     >
       <div className="flex w-full flex-col gap-4">
