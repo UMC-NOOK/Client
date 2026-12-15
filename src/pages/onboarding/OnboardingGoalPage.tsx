@@ -7,7 +7,7 @@ import { useOnboardingDraft } from "./OnboardingContext";
 import { useShell } from "../../app/AppShell";
 import { trackEvent } from "../../utils/analytics";
 
-const MAX_GOAL = 300;
+const MAX_GOAL = 9999;
 
 function getRemainingDaysOfYear() {
   const today = new Date();
@@ -59,7 +59,7 @@ export default function OnboardingGoalPage() {
 
     if (digitsOnly === "") return setGoalInput("");
 
-    const sliced = digitsOnly.slice(0, 3);
+    const sliced = digitsOnly.slice(0, 4);
     const numericValue = Number(sliced);
 
     if (numericValue > MAX_GOAL) {
