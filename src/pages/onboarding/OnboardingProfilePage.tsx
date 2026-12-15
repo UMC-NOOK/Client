@@ -144,10 +144,10 @@ export default function OnboardingProfilePage() {
     if (
       !Number.isInteger(goal) ||
       goal < 1 ||
-      goal > 300
+      goal > 9999
     ) {
       setErrorMessage(
-        "독서 목표는 1~300 사이여야 합니다.",
+        "독서 목표는 1~9999 사이여야 합니다.",
       );
       return;
     }
