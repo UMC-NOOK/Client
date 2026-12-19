@@ -8,6 +8,8 @@ import SectionHeader from "../../components/content/InformationText/SectionHeade
 import LoadingState from "../../components/feedback/LoadingState";
 import { usePatchLibraryBookGoal } from "../../hooks/mutations/library/usePatchLibraryBookGoal";
 
+const MAX_GOAL = 9999;
+
 function getRemainingDaysInYear(date = new Date()) {
     const year = date.getFullYear();
     
@@ -34,9 +36,10 @@ export default function LibraryGoalInputPage() {
         if (isPending) return;
 
         const trimmed = goalCount.trim();
-        if (!/^\d+$/.test(trimmed)) return;
+        if (!/^\d{1,4}$/.test(trimmed)) return;
 
         const goal = Number(trimmed);
+        if (goal < 1 || goal > MAX_GOAL) return;
 
         patchGoal(
             { goal },
@@ -71,7 +74,11 @@ export default function LibraryGoalInputPage() {
                     right={
                         <Text
                             size="18"
-                            active={/^\d+$/.test(goalCount.trim())}
+                            active={
+                                /^\d{1,4}$/.test(goalCount.trim()) &&
+                                Number(goalCount) >= 1 &&
+                                Number(goalCount) <= MAX_GOAL
+                            }
                         >
                             완료
                         </Text>
@@ -101,9 +108,12 @@ export default function LibraryGoalInputPage() {
                                 type="text"
                                 inputMode="numeric"
                                 autoComplete="off"
+                                maxLength={4}
                                 value={goalCount}
                                 onChange={(e) =>
-                                    setGoalCount(e.target.value.replace(/\D/g, ""))
+                                    setGoalCount(
+                                        e.target.value.replace(/\D/g, "").slice(0, 4),
+                                    )
                                 }
                                 placeholder="몇"
                                 className="min-w-0 w-full bg-transparent text-label-20-b text-gray-90 outline-none placeholder:text-label-20-b placeholder:text-gray-70"

@@ -107,6 +107,7 @@ export default function OnboardingGoalPage() {
           <input
             type="text"
             inputMode="numeric"
+            maxLength={4}
             value={goalInput}
             onChange={handleGoalChange}
             placeholder="몇"
