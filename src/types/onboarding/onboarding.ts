@@ -2,7 +2,7 @@
 
 // 온보딩 완료 요청
 export interface OnboardingRequest {
-  goal: number; // 1~300
+  goal: number; // 1~9999
   categories: string[]; // 1~2개
   nickname: string; // 1~10자
   profileImageKey?: string; // 프로필 이미지를 선택한 경우에만 전달

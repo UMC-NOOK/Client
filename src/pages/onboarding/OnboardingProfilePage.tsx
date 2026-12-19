@@ -29,6 +29,8 @@ import cameraIcon from "../../assets/icons/Shape.svg";
 import defaultProfile from "../../assets/icons/Profile Image.svg";
 import { trackEvent } from "../../utils/analytics";
 
+const MAX_GOAL = 9999;
+
 export default function OnboardingProfilePage() {
   const navigate = useNavigate();
 
@@ -144,10 +146,10 @@ export default function OnboardingProfilePage() {
     if (
       !Number.isInteger(goal) ||
       goal < 1 ||
-      goal > 300
+      goal > MAX_GOAL
     ) {
       setErrorMessage(
-        "독서 목표는 1~300 사이여야 합니다.",
+        `독서 목표는 1~${MAX_GOAL.toLocaleString()} 사이여야 합니다.`,
       );
       return;
     }
