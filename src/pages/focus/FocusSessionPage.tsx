@@ -10,6 +10,7 @@ import { useEndFocus } from "../../hooks/mutations/focus/useEndFocus";
 import { usePatchFocusBookStatus } from "../../hooks/mutations/focus/usePatchFocusBookStatus";
 import { useGetBookDetailWithBookId } from "../../hooks/queries/bookInfo/useGetBookDetailWithBookId";
 import { useLastFocusPage } from "../../hooks/queries/focus/useLastFocusPage";
+import { useActiveFocus } from "../../hooks/queries/focus/useActiveFocus";
 import type { FocusEndResult } from "../../types/focus/focus";
 import FocusEndSheet from "./component/FocusEndSheet";
 import FocusSessionBookInfo from "./component/FocusSessionBookInfo";
@@ -21,14 +22,9 @@ import {
 import { findFocusTheme } from "./utils/focusThemes";
 import { trackEvent } from "../../utils/analytics";
 import { readStoredFocusThemeId } from "./utils/focusThemeStorage";
-import {
-  clearFocusSessionTimer,
-  getFocusElapsedSeconds,
-  pauseFocusSessionTimer,
-  readOrCreateFocusSessionTimer,
-  resumeFocusSessionTimer,
-  type FocusSessionTimerState,
-} from "./utils/focusSessionTimer";
+import { clearFocusEndState, readFocusEndState, saveFocusEndDraft } from "./utils/focusEndStorage";
+import { getReadingElapsedSeconds } from "../../utils/focusRuntime";
+import { usePauseFocus } from "../../hooks/mutations/focus/useFocusRuntime";
 
 function getFocusEndErrorMessage(error: unknown) {
   if (typeof error === "object" && error !== null) {
@@ -46,7 +42,10 @@ function getFocusEndErrorMessage(error: unknown) {
 export default function FocusSessionPage() {
   const navigate = useNavigate();
   const [session] = useState(readFocusSession);
+  const [savedEndState] = useState(() => readFocusEndState(session?.focusId));
+  const activeQuery = useActiveFocus(false);
   const { mutateAsync: endFocus, isPending: isEndPending } = useEndFocus();
+  const { mutateAsync: pauseFocus, isPending: isPausePending } = usePauseFocus();
   const { mutateAsync: patchFocusBookStatus, isPending: isStatusPending } =
     usePatchFocusBookStatus();
   const { data: bookDetail } = useGetBookDetailWithBookId(
@@ -59,33 +58,25 @@ export default function FocusSessionPage() {
   const [themeId] = useState(readStoredFocusThemeId);
   const [imageError, setImageError] = useState(false);
 
-  const [timerState, setTimerState] = useState<FocusSessionTimerState>(
-    readOrCreateFocusSessionTimer,
-  );
-  const [elapsedSeconds, setElapsedSeconds] = useState(() =>
-    getFocusElapsedSeconds(timerState),
-  );
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [pageInputDraft, setPageInputDraft] = useState<string | null>(null);
-  const [isFinishedDraft, setIsFinishedDraft] = useState<boolean | null>(null);
+  const active = activeQuery.data?.activeFocus;
+  const snapshot = active?.focusId === session?.focusId ? active : null;
+  const [now, setNow] = useState(Date.now);
+  const [pageInputDraft, setPageInputDraft] = useState<string | null>(savedEndState?.pageInput ?? null);
+  const [isFinishedDraft, setIsFinishedDraft] = useState<boolean | null>(savedEndState?.isFinished ?? null);
   const [completedEndResult, setCompletedEndResult] =
-    useState<FocusEndResult | null>(null);
+    useState<FocusEndResult | null>(savedEndState?.result ?? null);
+  const sheetOpen = completedEndResult !== null || snapshot?.isPaused === true;
+  const elapsedSeconds = completedEndResult?.durationSec ?? (snapshot
+    ? getReadingElapsedSeconds(snapshot, activeQuery.dataUpdatedAt, now)
+    : session?.readingElapsedSec ?? 0);
   const [submitError, setSubmitError] = useState<string>();
   const didCompleteSessionRef = useRef(false);
-  const timerStateRef = useRef(timerState);
-
-  useEffect(() => {
-    timerStateRef.current = timerState;
-  }, [timerState]);
-
-  useEffect(() => {
-    return () => {
-      if (session !== null && !didCompleteSessionRef.current) {
-        trackEvent("focus_exit", {
-          elapsed_sec: getFocusElapsedSeconds(timerStateRef.current),
-        });
-      }
-    };
+  const elapsedRef = useRef(elapsedSeconds);
+  useEffect(() => { elapsedRef.current = elapsedSeconds; }, [elapsedSeconds]);
+  useEffect(() => () => {
+    if (session && !didCompleteSessionRef.current) {
+      trackEvent("focus_exit", { elapsed_sec: elapsedRef.current });
+    }
   }, [session]);
 
   // 임시 정책(PM 미확정): 완독 책으로 다시 포커스하면 종료 시트를 체크 상태로 열고,
@@ -101,41 +92,54 @@ export default function FocusSessionPage() {
     lastReadPage > 0
       ? String(lastReadPage)
       : "");
-  const isSubmitting = isEndPending || isStatusPending;
+  const isSubmitting = isEndPending || isStatusPending || isPausePending;
+  const submitLockRef = useRef(false);
 
-  // setInterval 횟수가 아니라 저장한 시작 시각과 현재 시각의 차이로 계산한다.
-  // 따라서 기록 작성 화면으로 이동해 컴포넌트가 unmount되어도 포커스 시간은 계속 흐른다.
-  // 종료 시트가 열린 동안만 pausedAtMs를 기록한다.
   useEffect(() => {
-    if (session === null) return;
-    if (timerState.pausedAtMs !== null) return;
+    if (!sheetOpen || session === null) return;
+    saveFocusEndDraft(session.focusId, { pageInput, isFinished });
+  }, [sheetOpen, session, pageInput, isFinished]);
 
-    const timerId = window.setInterval(() => {
-      setElapsedSeconds(getFocusElapsedSeconds(timerState));
-    }, 1000);
-    return () => window.clearInterval(timerId);
-  }, [session, timerState]);
+  // 서버가 준 실제 독서 시간을 표시용으로만 보간한다. 화면이 숨겨져도 서버 시간은 흐른다.
+  useEffect(() => {
+    if (!session || snapshot?.isPaused) return;
+    const updateTime = () => setNow(Date.now());
+    const timerId = window.setInterval(updateTime, 1000);
+    window.addEventListener("pageshow", updateTime);
+    document.addEventListener("visibilitychange", updateTime);
+    return () => {
+      window.clearInterval(timerId);
+      window.removeEventListener("pageshow", updateTime);
+      document.removeEventListener("visibilitychange", updateTime);
+    };
+  }, [session, snapshot?.isPaused]);
 
   const backgroundUrl = findFocusTheme(themeId)?.sessionBackgroundUrl;
-
-  const handleCloseSheet = useCallback(() => {
-    if (isSubmitting || completedEndResult !== null) return;
-
-    const resumedTimer = resumeFocusSessionTimer(timerState);
-    setTimerState(resumedTimer);
-    setElapsedSeconds(getFocusElapsedSeconds(resumedTimer));
-    setPageInputDraft(null);
-    setIsFinishedDraft(null);
+  const pauseLock = useRef(false);
+  const changePause = useCallback(async (isPaused: boolean) => {
+    if (!session || !snapshot?.canContinue || activeQuery.isError ||
+      isSubmitting || completedEndResult || pauseLock.current) return;
+    pauseLock.current = true;
     setSubmitError(undefined);
-    setSheetOpen(false);
-  }, [completedEndResult, isSubmitting, timerState]);
-
-  const handleOpenSheet = useCallback(() => {
-    const pausedTimer = pauseFocusSessionTimer(timerState);
-    setTimerState(pausedTimer);
-    setElapsedSeconds(getFocusElapsedSeconds(pausedTimer));
-    setSheetOpen(true);
-  }, [timerState]);
+    try {
+      await pauseFocus({
+        focusId: session.focusId, runSessionId: session.runSessionId,
+        expectedVersion: snapshot.stateVersion, isPaused,
+      });
+      if (!isPaused) {
+        clearFocusEndState();
+        setPageInputDraft(null);
+        setIsFinishedDraft(null);
+      }
+    } catch {
+      setSubmitError("일시정지 상태를 변경하지 못했어요. 다시 시도해주세요.");
+      await activeQuery.refetch();
+    } finally {
+      pauseLock.current = false;
+    }
+  }, [session, snapshot, activeQuery, isSubmitting, completedEndResult, pauseFocus]);
+  const handleCloseSheet = useCallback(() => { void changePause(false); }, [changePause]);
+  const handleOpenSheet = useCallback(() => { void changePause(true); }, [changePause]);
 
   const navigationBlocker = useBlocker(({ nextLocation }) => {
     const activeSession = readFocusSession();
@@ -166,27 +170,43 @@ export default function FocusSessionPage() {
   }, [navigationBlocker]);
 
   const handleSubmitEnd = () => {
-    if (session === null || isSubmitting) return;
+    if (session === null || isSubmitting || submitLockRef.current ||
+      (!completedEndResult && (!snapshot?.canContinue || !snapshot.isPaused || activeQuery.isError))) return;
 
     const page = pageInput ? Number(pageInput) : undefined;
     if (page !== undefined && !Number.isSafeInteger(page)) return;
 
     setSubmitError(undefined);
+    submitLockRef.current = true;
 
     void (async () => {
       let endWasCompleted = completedEndResult !== null;
 
       try {
-        // 종료 성공 후 상태 변경만 실패한 경우 FOCUS-003을 만들지 않도록
-        // 저장해둔 종료 결과를 재사용하고 상태 변경만 다시 시도한다.
+        // 종료 성공 후 상태 변경만 실패했다면 종료 요청을 반복하지 않는다.
         const endResult =
           completedEndResult ??
           (await endFocus({
             focusId: session.focusId,
             ...(page === undefined ? {} : { page }),
             isFinished,
-            durationSec: elapsedSeconds,
+            mode: "CURRENT_RUN",
+            runSessionId: session.runSessionId,
+            expectedVersion: snapshot!.stateVersion,
           }));
+
+        if (
+          endResult.outcome === "ALREADY_ENDED" ||
+          endResult.outcome === "ABANDONED"
+        ) {
+          clearFocusSession();
+          didCompleteSessionRef.current = true;
+          navigate("/focus", {
+            replace: true,
+            state: { focusEndOutcome: endResult.outcome },
+          });
+          return;
+        }
 
         if (completedEndResult === null) {
           setCompletedEndResult(endResult);
@@ -202,18 +222,23 @@ export default function FocusSessionPage() {
           });
         }
 
-        clearFocusSessionTimer();
         clearFocusSession();
         didCompleteSessionRef.current = true;
-        trackEvent("focus_end", { duration_sec: elapsedSeconds });
+        trackEvent("focus_end", { duration_sec: endResult.durationSec });
         if (isFinished) trackEvent("book_complete");
-        navigate("/focus", { state: { showFocusEndToast: true } });
+        navigate("/focus", {
+          replace: true,
+          state: { focusEndOutcome: "COMPLETED" },
+        });
       } catch (error) {
+        if (!endWasCompleted) await activeQuery.refetch();
         setSubmitError(
           endWasCompleted
             ? "포커스는 종료했지만 독서 상태를 변경하지 못했어요. 다시 시도해주세요."
             : getFocusEndErrorMessage(error),
         );
+      } finally {
+        submitLockRef.current = false;
       }
     })();
   };
@@ -278,6 +303,14 @@ export default function FocusSessionPage() {
         <p className="w-56 text-center text-title-40-b tabular-nums text-gray-90">
           {formatDurationHmsWithSpacing(elapsedSeconds)}
         </p>
+        {(activeQuery.isError || (!sheetOpen && submitError)) && !completedEndResult && (
+          <div className="mt-3 flex flex-col items-center gap-2 px-4">
+            <p role="alert" className="text-center text-body-13-r text-red-1">
+              {submitError ?? "진행 상태를 확인하지 못했어요."}
+            </p>
+            <Solid text="다시 확인" size="s" fullWidth={false} onClick={() => void activeQuery.refetch()} />
+          </div>
+        )}
       </div>
 
       {/* 이 바깥 wrapper엔 좌우 padding을 주지 않는다 — wrapper에 padding을 걸면 트레이의
@@ -300,7 +333,8 @@ export default function FocusSessionPage() {
 
         <div className="w-full rounded-t-2xl bg-gray-15 px-4 pt-4 pb-8">
           <Solid
-            text="포커스 종료하기"
+            text={isPausePending ? "일시정지 중..." : "포커스 종료하기"}
+            disabled={isSubmitting || !snapshot?.canContinue || activeQuery.isError}
             variant="secondary"
             onClick={handleOpenSheet}
           />
@@ -313,6 +347,7 @@ export default function FocusSessionPage() {
         pageInput={pageInput}
         isFinished={isFinished}
         isSubmitting={isSubmitting}
+        isSyncUnavailable={!completedEndResult && (activeQuery.isError || !snapshot?.canContinue)}
         isEndCompleted={completedEndResult !== null}
         submitError={submitError}
         onPageInputChange={setPageInputDraft}

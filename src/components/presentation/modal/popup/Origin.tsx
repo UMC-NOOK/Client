@@ -15,6 +15,10 @@ type Props = {
 
   onLeftClick?: () => void;
   onRightClick?: () => void;
+  leftDisabled?: boolean;
+  rightDisabled?: boolean;
+  errorMessage?: string;
+  stackedActions?: boolean;
 
   /** overlay 등 외부 닫기 처리 */
   onClose?: () => void;
@@ -37,6 +41,10 @@ export default function PopupConfirmModal({
   rightLabel,
   onLeftClick,
   onRightClick,
+  leftDisabled = false,
+  rightDisabled = false,
+  errorMessage,
+  stackedActions = false,
   onClose,
   closeOnOverlayClick = true,
   className = "",
@@ -113,6 +121,7 @@ export default function PopupConfirmModal({
                 "text-body-16-b",
                 "text-gray-90",
                 "break-keep",
+                "whitespace-pre-line",
               ].join(" ")}
             >
               {title}
@@ -126,11 +135,18 @@ export default function PopupConfirmModal({
                 "text-body-14-m",
                 "text-gray-90",
                 "break-keep",
+                "whitespace-pre-line",
               ].join(" ")}
             >
               {description}
             </p>
           </div>
+
+          {errorMessage && (
+            <p role="alert" className="text-center text-body-13-r text-red-1">
+              {errorMessage}
+            </p>
+          )}
 
           {/* Buttons */}
           <div
@@ -138,6 +154,7 @@ export default function PopupConfirmModal({
               "flex items-center justify-center",
               "gap-2",
               "w-full",
+              stackedActions ? "flex-col" : "",
             ].join(" ")}
           >
             {/* 왼쪽 버튼: 라벨이 있을 때만 표시 */}
@@ -145,10 +162,11 @@ export default function PopupConfirmModal({
               <Solid
                 text={leftLabel!}
                 variant="secondary"
-                size="s"
-                fullWidth={false}
+                size={stackedActions ? "m" : "s"}
+                fullWidth={stackedActions}
                 onClick={onLeftClick}
-                className="flex-1"
+                disabled={leftDisabled}
+                className={stackedActions ? "" : "flex-1"}
               />
             )}
 
@@ -156,11 +174,12 @@ export default function PopupConfirmModal({
             <Solid
               text={rightLabel}
               variant="primary"
-              size={hasLeftButton ? "s" : "m"}
-              fullWidth={!hasLeftButton}
+              size={hasLeftButton && !stackedActions ? "s" : "m"}
+              fullWidth={!hasLeftButton || stackedActions}
               onClick={onRightClick}
+              disabled={rightDisabled}
               className={
-                hasLeftButton ? "flex-1" : ""
+                hasLeftButton && !stackedActions ? "flex-1" : ""
               }
             />
           </div>

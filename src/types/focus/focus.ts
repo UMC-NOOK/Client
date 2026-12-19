@@ -45,7 +45,7 @@ export type FocusStartRequest = {
   bookId: number;
 };
 
-export type FocusStartResult = {
+export type FocusIdentity = {
   focusId: number;
   bookId: number;
   bookTitle: string;
@@ -53,21 +53,69 @@ export type FocusStartResult = {
   startedAt: string;
 };
 
-export type FocusEndRequest = {
-  focusId: number;
-  page?: number;
-  isFinished: boolean;
-  durationSec?: number;
+// 제안 계약 v1. 확정/배포된 백엔드 계약이 아니다. FOCUS_RUNTIME_API.md 참고.
+export type ActiveFocus = FocusIdentity & {
+  elapsedSec: number;
+  // 12시간 경과 여부이며, 종료 여부를 의미하지 않는다.
+  expired: boolean;
+  readingElapsedSec: number;
+  isPaused: boolean;
+  stateVersion: number;
+  canContinue: boolean;
 };
 
-export type FocusEndResult = {
+export type ActiveFocusResult = {
+  runtimeVersion: 1;
+  activeFocus: ActiveFocus | null;
+};
+
+export type FocusStartResult = Omit<ActiveFocus, "canContinue"> & {
+  runSessionId: string;
+};
+
+export type FocusResumeRequest = {
+  focusId: number;
+  expectedVersion: number;
+};
+
+export type FocusPauseRequest = FocusResumeRequest & {
+  runSessionId: string;
+  isPaused: boolean;
+};
+
+export type FocusEndRequest = {
+  focusId: number;
+  expectedVersion: number;
+} & ({
+  mode: "CURRENT_RUN";
+  runSessionId: string;
+  page?: number;
+  isFinished: boolean;
+} | {
+  mode: "RECOVERY";
+});
+
+type FocusEndResultBase = {
   focusId: number;
   bookId: number;
   startedAt: string;
-  endedAt: string;
-  durationSec: number;
-  durationText: string;
   page: number | null;
   totalFocusSec: number;
   readingStatus: FocusBookStatus;
 };
+
+export type FocusEndResult = FocusEndResultBase &
+  (
+    | {
+        outcome: "COMPLETED" | "ALREADY_ENDED";
+        endedAt: string;
+        durationSec: number;
+        durationText: string;
+      }
+    | {
+        outcome: "ABANDONED";
+        endedAt: null;
+        durationSec: null;
+        durationText: null;
+      }
+  );

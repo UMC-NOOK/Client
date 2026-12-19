@@ -13,7 +13,7 @@ import MaskGradient from "../../components/layout/MaskGradient";
 import TabBar from "../../components/navigation/tabs/TabBar";
 import { useAuthMe } from "../../hooks/queries/useAuthMe";
 import { useFocusHome } from "../../hooks/queries/focus/useFocusHome";
-import type { FocusBookStatus } from "../../types/focus/focus";
+import type { FocusBookStatus, FocusEndResult } from "../../types/focus/focus";
 import { formatDurationHmsWithSpacing } from "./utils/formatDurationHms";
 import { findFocusTheme } from "./utils/focusThemes";
 import { readStoredFocusThemeId } from "./utils/focusThemeStorage";
@@ -39,10 +39,22 @@ export default function FocusMainPage() {
   const loadMoreTargetRef = useRef<HTMLDivElement | null>(null);
   const navigationState = location.state as {
     showFocusEndToast?: boolean;
+    focusEndOutcome?: FocusEndResult["outcome"];
   } | null;
   const [focusEndToastOpen, setFocusEndToastOpen] = useState(
-    navigationState?.showFocusEndToast === true,
+    navigationState?.showFocusEndToast === true ||
+      navigationState?.focusEndOutcome !== undefined,
   );
+  const [focusEndToastText] = useState(() => {
+    switch (navigationState?.focusEndOutcome) {
+      case "ALREADY_ENDED":
+        return "이미 종료된 포커스예요.";
+      case "ABANDONED":
+        return "기록 없이 종료된 포커스예요.";
+      default:
+        return "포커스를 종료했어요.";
+    }
+  });
   const handleFocusEndToastClose = useCallback(() => {
     setFocusEndToastOpen(false);
   }, []);
@@ -94,7 +106,10 @@ export default function FocusMainPage() {
   // 새로고침이나 뒤로가기로 완료 Toast가 다시 뜨지 않도록 일회성 navigation state를 지운다.
   // 로컬 state의 open 값은 유지되므로 현재 진입에서는 Toast의 4초 노출이 정상 진행된다.
   useEffect(() => {
-    if (!navigationState?.showFocusEndToast) return;
+    if (
+      !navigationState?.showFocusEndToast &&
+      navigationState?.focusEndOutcome === undefined
+    ) return;
 
     navigate(`${location.pathname}${location.search}`, {
       replace: true,
@@ -105,6 +120,7 @@ export default function FocusMainPage() {
     location.search,
     navigate,
     navigationState?.showFocusEndToast,
+    navigationState?.focusEndOutcome,
   ]);
 
   useEffect(() => {
@@ -263,7 +279,7 @@ export default function FocusMainPage() {
 
       <div className="fixed inset-x-0 bottom-[calc(16px+env(safe-area-inset-bottom))] z-50 mx-auto flex w-full max-w-(--app-shell-width) justify-center px-4 lg:max-w-(--preview-shell-width)">
         <Toast
-          text="포커스를 종료했어요."
+          text={focusEndToastText}
           isOpen={focusEndToastOpen}
           onClose={handleFocusEndToastClose}
         />
